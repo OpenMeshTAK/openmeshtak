@@ -20,23 +20,23 @@ const reviewedExceptions = new Map<string, Set<string>>([
   [
     "BlueOak-1.0.0",
     new Set([
-      "@isaacs/nonrecursive-glob-match@1.0.3",
+      "@isaacs/nonrecursive-glob-match@1.1.0",
       "glob@14.0.3",
-      "lru-cache@11.5.3",
+      "lru-cache@11.5.4",
       "minimatch@11.0.3",
       "minipass@7.1.3",
       "path-scurry@3.0.0",
     ]),
   ],
   // Reviewed 2026-10-24: the distributed license is unchanged from 1.0.30001814.
-  ["CC-BY-4.0", new Set(["caniuse-lite@1.0.30001820"])],
+  ["CC-BY-4.0", new Set(["caniuse-lite@1.0.30001830"])],
   ["0BSD", new Set(["tslib@1.14.1", "tslib@2.8.1"])],
   // MIT without the attribution clause; more permissive than MIT. Approved by the owner on 2026-10-06.
-  ["MIT-0", new Set(["nodemailer@10.2.1"])],
+  ["MIT-0", new Set(["nodemailer@10.6.1"])],
   ["EPL-2.0", new Set(["elkjs@0.11.1"])],
   ["Unlicense", new Set(["postgres@3.4.7", "robust-predicates@3.0.3"])],
   // Both terms are individually allowlisted; the package requires both together.
-  ["(Apache-2.0 AND BSD-3-Clause)", new Set(["@bufbuild/protobuf@2.16.0"])],
+  ["(Apache-2.0 AND BSD-3-Clause)", new Set(["@bufbuild/protobuf@2.17.0"])],
   // Official Meshtastic protobufs from JSR. The package ships the GPL-3.0 text; pnpm has no
   // license metadata for JSR packages and misreads that file as "lgpl".
   ["lgpl", new Set(["@jsr/meshtastic__protobufs@2.8.1"])],
