@@ -3,11 +3,17 @@
 #
 #   OPENMESHTAK_VERSION=0.1.0            # optional, default latest; pin it to upgrade deliberately
 #   PUBLIC_HOST=openmeshtak.example.org  # public HTTPS host name of the Web app
-#   ROOT_ENCRYPTION_KEY=...              # once: openssl rand -base64 32
+#
+# Create the root key once in a file next to this file. Core runs as user 1000 in the container,
+# so that user must be able to read the file:
+#
+#   openssl rand -base64 32 > root_encryption_key
+#   sudo chown 1000:1000 root_encryption_key && chmod 400 root_encryption_key
 #
 # The root key is the installation's only secret. Back it up separately and never change it:
-# without it, stored secrets such as channel keys and the TAK CA key cannot be decrypted. To keep it
-# out of .env, put it in a file instead and use the commented secret lines below.
+# without it, stored secrets such as channel keys and the TAK CA key cannot be decrypted. A file
+# keeps it out of the container configuration, where `docker inspect` would show it. If your host
+# cannot provide the file, remove both secrets blocks and set ROOT_ENCRYPTION_KEY in .env instead.
 #
 # Your reverse proxy (nginx, Caddy, a hosting panel, ...) terminates HTTPS for PUBLIC_HOST and
 # forwards to http://127.0.0.1:8080. The bootstrap token for the first administrator is in
@@ -30,20 +36,23 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_ORIGIN: https://${PUBLIC_HOST:?Set PUBLIC_HOST in .env}
-      # Or keep the key in a file: remove this line and uncomment both secret blocks.
-      ROOT_ENCRYPTION_KEY: ${ROOT_ENCRYPTION_KEY:?Set ROOT_ENCRYPTION_KEY in .env}
+      # Without the key file: remove both secrets blocks and uncomment this line.
+      # ROOT_ENCRYPTION_KEY: ${ROOT_ENCRYPTION_KEY:?Set ROOT_ENCRYPTION_KEY in .env}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Only the reverse proxy reaches port 8080 below, so its X-Forwarded-For entry is trusted.
       TRUST_PROXY: ${TRUST_PROXY:-true}
       # Swagger UI at https://<PUBLIC_HOST>/api/docs
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
-    # secrets:
-    #   - root_encryption_key
+    secrets:
+      - root_encryption_key
     volumes:
       - core-data:/server/data
-      # To reuse your reverse proxy's certificate for the TAK host, mount its certificate directory
-      # read-only and choose "Reverse proxy files" on the TAK server page, e.g. for certbot:
-      # - /etc/letsencrypt:/server/certs:ro
+      # To reuse your reverse proxy's certificate for the TAK host, mount only that host's
+      # certificate folders read-only and choose "Reverse proxy files" on the TAK server page. Not
+      # the whole /etc/letsencrypt: it holds the private keys of every site on this host. Certbot's
+      # live/ files link into archive/, so mount both:
+      # - /etc/letsencrypt/live/tak.example.org:/server/certs/live/tak.example.org:ro
+      # - /etc/letsencrypt/archive/tak.example.org:/server/certs/archive/tak.example.org:ro
     ports:
       # Web app and API, for the reverse proxy only.
       - "127.0.0.1:8080:3000"
@@ -52,9 +61,9 @@ services:
       - "8443:8443"
       - "8089:8089"
 
-# secrets:
-#   root_encryption_key:
-#     file: ./root_encryption_key
+secrets:
+  root_encryption_key:
+    file: ./root_encryption_key
 
 volumes:
   core-data:
