@@ -21,9 +21,9 @@ const reviewedExceptions = new Map<string, Set<string>>([
     "BlueOak-1.0.0",
     new Set([
       "@isaacs/nonrecursive-glob-match@1.1.0",
-      "glob@14.0.3",
+      "glob@14.0.8",
       "lru-cache@11.5.4",
-      "minimatch@11.0.3",
+      "minimatch@11.0.10",
       "minipass@7.1.3",
       "path-scurry@3.0.0",
     ]),
