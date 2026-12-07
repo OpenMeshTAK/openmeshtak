@@ -43,6 +43,7 @@ export class PackageAtakController extends Controller {
   @Response<ProblemDetails>(413, "Upload too large")
   @Response<ProblemDetails>(415, "Unsupported upload")
   @Response<ProblemDetails>(422, "Unreadable archive")
+  @Response<ProblemDetails>(503, "Other imports are running")
   public async importAtakDataPackage(
     @Request() request: unknown,
     @Path() eventId: Uuid,
