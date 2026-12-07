@@ -7,6 +7,8 @@ export const MAX_MISSION_FILE_BYTES = 64 * 1024 * 1024;
 /** Uploads waiting to be added to a mission, across all users; they are kept in memory only. */
 const MAX_PENDING_BYTES = 256 * 1024 * 1024;
 const MAX_PENDING_PER_USER = 10;
+/** Half of the shared room, so one user cannot block every other user's uploads for half an hour. */
+const MAX_PENDING_BYTES_PER_USER = MAX_PENDING_BYTES / 2;
 const PENDING_LIFETIME_MS = 30 * 60 * 1000;
 const MAX_FILE_NAME_LENGTH = 200;
 
@@ -49,7 +51,12 @@ export function rememberUpload(userId: string, file: UploadedFile, now = Date.no
   pending.delete(key);
   const mine = [...pending.values()].filter((upload) => upload.userId === userId);
   const total = [...pending.values()].reduce((sum, upload) => sum + upload.bytes.length, 0);
-  if (mine.length >= MAX_PENDING_PER_USER || total + file.bytes.length > MAX_PENDING_BYTES) {
+  const mineBytes = mine.reduce((sum, upload) => sum + upload.bytes.length, 0);
+  if (
+    mine.length >= MAX_PENDING_PER_USER
+    || mineBytes + file.bytes.length > MAX_PENDING_BYTES_PER_USER
+    || total + file.bytes.length > MAX_PENDING_BYTES
+  ) {
     return false;
   }
   pending.set(key, { ...file, userId, expiresAt: now + PENDING_LIFETIME_MS });

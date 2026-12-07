@@ -2,7 +2,25 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import express from "express";
 import request from "supertest";
-import { readUploadedFile } from "../src/modules/missions/tak-uploads.js";
+import { clearPendingUploads, readUploadedFile, rememberUpload, type UploadedFile } from "../src/modules/missions/tak-uploads.js";
+
+const MB = 1024 * 1024;
+
+/** Only the size counts for the waiting room, so the bytes are not allocated. */
+function fileOf(sha256: string, size: number): UploadedFile {
+  return { sha256, fileName: `${sha256}.bin`, bytes: { length: size } as unknown as Uint8Array, uploadedAt: new Date() };
+}
+
+void describe("TAK upload waiting room", () => {
+  void it("keeps one user from taking more than half of the shared room", () => {
+    clearPendingUploads();
+    assert.equal(rememberUpload("alpha", fileOf("a1", 64 * MB)), true);
+    assert.equal(rememberUpload("alpha", fileOf("a2", 64 * MB)), true);
+    assert.equal(rememberUpload("alpha", fileOf("a3", 1 * MB)), false);
+    assert.equal(rememberUpload("bravo", fileOf("b1", 64 * MB)), true);
+    clearPendingUploads();
+  });
+});
 
 void describe("TAK multipart uploads", () => {
   for (const fileName of ["photo.jpg", null]) {
