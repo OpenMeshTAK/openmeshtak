@@ -30,7 +30,7 @@
         "sessionCookie": []
       }
     ],
-    "version": "0.4.1"
+    "version": "0.4.2"
   },
   "routes": {
     "authenticationModule": "src/shared/auth/authorization.ts",
