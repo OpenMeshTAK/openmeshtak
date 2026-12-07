@@ -230,6 +230,18 @@ void describe("TAK certificate enrollment", () => {
     assert.equal(await authenticateProfileRequest(basic(PASSWORD), undefined, later), member.id);
   });
 
+  void it("still accepts the member's QR token while wrong passwords lock the username", async () => {
+    await enableServer();
+    await usePublicCertificate();
+    const credentials = qrCredentials(await enroll(member));
+    const basic = (password: string) => `Basic ${Buffer.from(`peter:${password}`).toString("base64")}`;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      assert.equal(await authenticateProfileRequest(basic(`wrong-${String(attempt)}`), undefined), null);
+    }
+    assert.equal(await authenticateProfileRequest(basic(PASSWORD), undefined), null);
+    assert.equal(await authenticateProfileRequest(basic(credentials.token), undefined), member.id);
+  });
+
   void it("revokes unused QR tokens when a new QR code is created, but keeps used ones", async () => {
     await enableServer();
     await usePublicCertificate();

@@ -212,14 +212,14 @@ async function authenticateEnrollmentLogin(authorization: string | undefined, no
     await verifyDummyPassword(credentials.password);
     return null;
   }
-  if (isThrottled(user.username, now)) {
-    return null;
-  }
-
+  // A QR token cannot be guessed, so it is checked before the lockout: failed password guesses by
+  // someone else must not block the member's own QR enrollment.
   const token = await database.takEnrollmentToken.findUnique({ where: { tokenHash: hashToken(credentials.password) } });
   if (token !== null && token.userId === domainUser.id && (token.expiresAt === null || token.expiresAt > now)) {
-    failuresByUsername.delete(user.username);
     return { userId: domainUser.id, username: user.username, tokenId: token.id };
+  }
+  if (isThrottled(user.username, now)) {
+    return null;
   }
   if (!(await passwordMatches(user.id, credentials.password))) {
     noteFailure(user.username, now);
