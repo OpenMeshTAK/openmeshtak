@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID, X509Certificate } from "node:crypto";
+import { randomUUID, webcrypto, X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
 import { after, beforeEach, describe, it } from "node:test";
 import type { Express } from "express";
@@ -71,13 +71,16 @@ async function enroll(user: TestUser): Promise<EnrollmentBody> {
   return (await request(app).post("/api/v1/me/tak-enrollments").set("Cookie", user.cookie).expect(201)).body as EnrollmentBody;
 }
 
-/** A CSR as ATAK sends it: bare base64 DER for the given common name. */
-async function csrFor(commonName: string): Promise<string> {
-  const keys = await generateRsaKeyPair();
+/** A CSR as ATAK sends it: bare base64 DER for the given common name, with an RSA key by default. */
+async function csrFor(commonName: string, curve?: "P-256" | "P-384"): Promise<string> {
+  const signingAlgorithm = curve === undefined ? RSA_SIGNING : { name: "ECDSA", namedCurve: curve, hash: "SHA-256" };
+  const keys = curve === undefined
+    ? await generateRsaKeyPair()
+    : ((await webcrypto.subtle.generateKey(signingAlgorithm, true, ["sign", "verify"])) as CryptoKeyPair);
   const csr = await x509.Pkcs10CertificateRequestGenerator.create({
     name: `CN=${commonName}, O=Somewhere`,
     keys,
-    signingAlgorithm: RSA_SIGNING,
+    signingAlgorithm,
   });
   return Buffer.from(csr.rawData).toString("base64");
 }
@@ -195,6 +198,13 @@ void describe("TAK certificate enrollment", () => {
     assert.equal(rows.length, 2);
     assert.ok(rows[0]?.revokedAt, "the replaced certificate is revoked");
     assert.equal(rows[1]?.revokedAt, null);
+  });
+
+  void it("signs P-384 CSRs but refuses P-256", async () => {
+    await enableServer();
+    const credentials = { username: "Peter", token: PASSWORD };
+    await signClient(credentials, await csrFor("Peter", "P-384")).expect(200);
+    await signClient(credentials, await csrFor("Peter", "P-256")).expect(400);
   });
 
   void it("enrolls repeatedly with the QR token and rejects wrong logins", async () => {

@@ -28,7 +28,22 @@ export async function exportPrivateKeyPem(key: CryptoKey): Promise<string> {
   return x509.PemConverter.encode(der, "PRIVATE KEY");
 }
 
-/** Signing algorithm matching a private key; RSA and P-256/P-384 EC keys are supported. */
+const MINIMUM_RSA_BITS = 2048;
+
+/**
+ * Whether Core accepts a key from outside (CSR, imported CA or server key): RSA with at least 2048
+ * bits or P-384. P-256 is refused since December 2026: OpenAI and Anthropic reported weaknesses in
+ * unnamed public-key algorithms, P-256 is the suspected one, and browsers and Windows stop trusting
+ * P-256 CAs in 2027. A P-256 key stored before that still signs until it is replaced.
+ */
+export function isAcceptedKey(key: KeyObject): boolean {
+  if (key.asymmetricKeyType === "rsa") {
+    return (key.asymmetricKeyDetails?.modulusLength ?? 0) >= MINIMUM_RSA_BITS;
+  }
+  return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "secp384r1";
+}
+
+/** Signing algorithm matching a stored private key; RSA and P-256/P-384 EC keys are supported. */
 export function signingAlgorithmFor(key: KeyObject): RsaHashedImportParams | EcKeyImportParams & { hash: string } {
   if (key.asymmetricKeyType === "rsa") {
     return { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };

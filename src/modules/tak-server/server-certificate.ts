@@ -5,7 +5,7 @@ import { decryptSecret, encryptSecret } from "../../shared/crypto/secret-box.js"
 import { database } from "../../shared/database/database.js";
 import { validationProblem } from "../../shared/errors/problem-error.js";
 import { activeCertificateAuthority, decryptCaKey, fingerprintOf, trustedCertificateAuthorities } from "./certificate-authority.js";
-import { exportPrivateKeyPem, generateRsaKeyPair, keyMatchesCertificate, signingAlgorithmFor, signingKeyFromPem, x509 } from "./x509.js";
+import { exportPrivateKeyPem, generateRsaKeyPair, isAcceptedKey, keyMatchesCertificate, signingKeyFromPem, x509 } from "./x509.js";
 
 const ACTIVE = "active";
 
@@ -106,11 +106,14 @@ export function publicTrustAnchors(
 function parseKey(pem: string): KeyObject {
   try {
     const key = createPrivateKey(pem);
-    signingAlgorithmFor(key);
-    return key;
+    if (isAcceptedKey(key)) {
+      return key;
+    }
   } catch {
-    throw certificateProblem("privateKeyPem", "Paste an unencrypted RSA or P-256/P-384 EC private key in PEM format.");
+    // Unreadable and encrypted keys get the same answer as refused key types.
   }
+  // Certbot creates P-256 keys by default; `--key-type rsa` or `--elliptic-curve secp384r1` fits.
+  throw certificateProblem("privateKeyPem", "Paste an unencrypted RSA (at least 2048 bits) or P-384 EC private key in PEM format.");
 }
 
 /** Checks an added certificate such as Let's Encrypt's fullchain.pem and privkey.pem. */

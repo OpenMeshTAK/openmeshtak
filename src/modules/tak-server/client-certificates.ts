@@ -3,10 +3,9 @@ import { EventEmitter } from "node:events";
 import type { TakClientCertificate } from "../../generated/prisma/client.js";
 import { database } from "../../shared/database/database.js";
 import { activeCertificateAuthority, decryptCaKey, fingerprintOf } from "./certificate-authority.js";
-import { signingKeyFromPem, x509 } from "./x509.js";
+import { isAcceptedKey, signingKeyFromPem, x509 } from "./x509.js";
 
 const DAY = 86_400_000;
-const MINIMUM_RSA_BITS = 2048;
 
 export class CertificateRequestError extends Error {}
 
@@ -31,11 +30,8 @@ function parseRequest(body: string): x509.Pkcs10CertificateRequest {
 
 function checkKeyStrength(request: x509.Pkcs10CertificateRequest): void {
   const key = createPublicKey({ key: Buffer.from(request.publicKey.rawData), format: "der", type: "spki" });
-  const details = key.asymmetricKeyDetails;
-  const strongRsa = key.asymmetricKeyType === "rsa" && (details?.modulusLength ?? 0) >= MINIMUM_RSA_BITS;
-  const strongEc = key.asymmetricKeyType === "ec" && ["prime256v1", "secp384r1"].includes(details?.namedCurve ?? "");
-  if (!strongRsa && !strongEc) {
-    throw new CertificateRequestError("Use an RSA key of at least 2048 bits or a P-256/P-384 EC key.");
+  if (!isAcceptedKey(key)) {
+    throw new CertificateRequestError("Use an RSA key of at least 2048 bits or a P-384 EC key.");
   }
 }
 
