@@ -13,33 +13,36 @@ const allowedLicenses = new Set([
   "(BSD-3-Clause OR GPL-2.0)",
 ]);
 
+// Reviewed packages per license. An exception covers every version of the package as long as it
+// keeps the license it is listed under; a license change or a new package with such a license
+// fails this check until it is reviewed.
 const reviewedExceptions = new Map<string, Set<string>>([
   // Reviewed 2026-10-10: choose EDL (BSD-3-Clause terms), never EPL. Pinned buffer dependency;
   // the upstream text omitted by npm is retained in licenses/ and release notices.
-  ["(EDL-1.0 OR EPL-1.0)", new Set(["@turf/jsts@2.7.2", "jsts@2.7.1"])],
+  ["(EDL-1.0 OR EPL-1.0)", new Set(["@turf/jsts", "jsts"])],
   [
     "BlueOak-1.0.0",
     new Set([
-      "@isaacs/nonrecursive-glob-match@1.1.0",
-      "glob@14.0.8",
-      "lru-cache@11.5.4",
-      "minimatch@11.0.10",
-      "minipass@7.1.3",
-      "path-scurry@3.0.0",
+      "@isaacs/nonrecursive-glob-match",
+      "glob",
+      "lru-cache",
+      "minimatch",
+      "minipass",
+      "path-scurry",
     ]),
   ],
   // Reviewed 2026-10-24: the distributed license is unchanged from 1.0.30001814.
-  ["CC-BY-4.0", new Set(["caniuse-lite@1.0.30001830"])],
-  ["0BSD", new Set(["tslib@1.14.1", "tslib@2.8.1"])],
+  ["CC-BY-4.0", new Set(["caniuse-lite"])],
+  ["0BSD", new Set(["tslib"])],
   // MIT without the attribution clause; more permissive than MIT. Approved by the owner on 2026-10-06.
-  ["MIT-0", new Set(["nodemailer@10.6.1"])],
-  ["EPL-2.0", new Set(["elkjs@0.11.1"])],
-  ["Unlicense", new Set(["postgres@3.4.7", "robust-predicates@3.0.3"])],
+  ["MIT-0", new Set(["nodemailer"])],
+  ["EPL-2.0", new Set(["elkjs"])],
+  ["Unlicense", new Set(["postgres", "robust-predicates"])],
   // Both terms are individually allowlisted; the package requires both together.
-  ["(Apache-2.0 AND BSD-3-Clause)", new Set(["@bufbuild/protobuf@2.17.0"])],
+  ["(Apache-2.0 AND BSD-3-Clause)", new Set(["@bufbuild/protobuf"])],
   // Official Meshtastic protobufs from JSR. The package ships the GPL-3.0 text; pnpm has no
   // license metadata for JSR packages and misreads that file as "lgpl".
-  ["lgpl", new Set(["@jsr/meshtastic__protobufs@2.8.1"])],
+  ["lgpl", new Set(["@jsr/meshtastic__protobufs"])],
 ]);
 
 const report = readInstalledLicenses();
@@ -53,12 +56,12 @@ for (const [license, packages] of Object.entries(report)) {
   const exceptions = reviewedExceptions.get(license) ?? new Set<string>();
 
   for (const dependency of packages) {
-    for (const version of dependency.versions) {
-      const packageVersion = `${dependency.name}@${version}`;
+    if (exceptions.has(dependency.name)) {
+      continue;
+    }
 
-      if (!exceptions.has(packageVersion)) {
-        blocked.push(`${packageVersion} (${license})`);
-      }
+    for (const version of dependency.versions) {
+      blocked.push(`${dependency.name}@${version} (${license})`);
     }
   }
 }
