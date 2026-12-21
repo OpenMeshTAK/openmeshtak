@@ -179,10 +179,12 @@ async function openProtobuf(client: EnrolledClient): Promise<StreamClient> {
   };
 }
 
+let lastMemberNumber = 0;
+
 async function member(eventId: string, groupId: string, roleId: string, name: string): Promise<TestUser> {
   const user = await createUser(name, []);
   await database.eventMember.create({
-    data: { id: randomUUID(), eventId, userId: user.id, eventRoleId: roleId, eventGroupId: groupId, username: name, callsign: name, shortNameNumber: 1 + Math.floor(Math.random() * 1000) },
+    data: { id: randomUUID(), eventId, userId: user.id, eventRoleId: roleId, eventGroupId: groupId, username: name, callsign: name, shortNameNumber: ++lastMemberNumber },
   });
   return user;
 }
