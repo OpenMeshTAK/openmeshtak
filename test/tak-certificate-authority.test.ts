@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { after, beforeEach, describe, it } from "node:test";
 import type { Express } from "express";
 import request from "supertest";
@@ -24,16 +25,19 @@ async function list(): Promise<AuthorityBody[]> {
   return (await request(app).get(url).set("Cookie", admin.cookie).expect(200)).body as AuthorityBody[];
 }
 
-/** An externally created CA, as an organization might bring along. */
-async function externalAuthority(isCa = true): Promise<{ certificatePem: string; privateKeyPem: string }> {
-  const keys = await generateRsaKeyPair();
+/** An externally created CA, as an organization might bring along, with an RSA key by default. */
+async function externalAuthority(isCa = true, curve?: "P-256" | "P-384"): Promise<{ certificatePem: string; privateKeyPem: string }> {
+  const signingAlgorithm = curve === undefined ? RSA_SIGNING : { name: "ECDSA", namedCurve: curve, hash: "SHA-256" };
+  const keys = curve === undefined
+    ? await generateRsaKeyPair()
+    : ((await webcrypto.subtle.generateKey(signingAlgorithm, true, ["sign", "verify"])) as CryptoKeyPair);
   const certificate = await x509.X509CertificateGenerator.createSelfSigned({
     serialNumber: "0a",
     name: "CN=Imported test CA",
     notBefore: new Date(Date.now() - 60_000),
     notAfter: new Date(Date.now() + 365 * 86_400_000),
     keys,
-    signingAlgorithm: RSA_SIGNING,
+    signingAlgorithm,
     extensions: [new x509.BasicConstraintsExtension(isCa, undefined, true)],
   });
   return { certificatePem: certificate.toString("pem"), privateKeyPem: await exportPrivateKeyPem(keys.privateKey) };
@@ -102,6 +106,12 @@ void describe("TAK certificate authorities", () => {
       .send({ certificatePem: first.certificatePem, privateKeyPem: second.privateKeyPem })
       .expect(422);
     assert.equal((mismatch.body as { errors: Array<{ field: string }> }).errors[0]?.field, "privateKeyPem");
+  });
+
+  void it("imports a P-384 CA but refuses P-256", async () => {
+    const refused = await request(app).post(`${url}/import`).set("Cookie", admin.cookie).send(await externalAuthority(true, "P-256")).expect(422);
+    assert.equal((refused.body as { errors: Array<{ field: string }> }).errors[0]?.field, "privateKeyPem");
+    await request(app).post(`${url}/import`).set("Cookie", admin.cookie).send(await externalAuthority(true, "P-384")).expect(201);
   });
 
   void it("is only available to holders of tak-server.manage", async () => {

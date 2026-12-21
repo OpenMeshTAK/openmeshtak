@@ -7,9 +7,9 @@ import { validationProblem } from "../../shared/errors/problem-error.js";
 import {
   exportPrivateKeyPem,
   generateRsaKeyPair,
+  isAcceptedKey,
   keyMatchesCertificate,
   RSA_SIGNING,
-  signingAlgorithmFor,
   x509,
 } from "./x509.js";
 
@@ -129,11 +129,13 @@ function parsePrivateKey(pem: string): KeyObject {
   try {
     // Without a passphrase, encrypted keys fail here, which is intended: Core cannot unlock them later.
     const key = createPrivateKey(pem);
-    signingAlgorithmFor(key);
-    return key;
+    if (isAcceptedKey(key)) {
+      return key;
+    }
   } catch {
-    throw importProblem("privateKeyPem", "Paste an unencrypted RSA or P-256/P-384 EC private key in PEM format.");
+    // Unreadable and encrypted keys get the same answer as refused key types.
   }
+  throw importProblem("privateKeyPem", "Paste an unencrypted RSA (at least 2048 bits) or P-384 EC private key in PEM format.");
 }
 
 function checkIsUsableAuthority(certificate: x509.X509Certificate, now: Date): void {
