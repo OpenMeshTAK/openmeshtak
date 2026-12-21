@@ -1,0 +1,206 @@
+name: Publish release
+
+# Runs when a release pull request from prepare-release.yml is merged in Core. Merges the Web and SDK
+# pull requests, tags Web, Core and the SDK in that order and then updates the docs. The tags start
+# the release workflow of each repository. After a failure, re-run the failed jobs: finished steps
+# are skipped.
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-release-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    if: >-
+      github.event.pull_request.merged &&
+      startsWith(github.event.pull_request.head.ref, 'release/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      CORE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+
+    steps:
+      - name: Read the version
+        id: version
+        run: |
+          version="${BRANCH#release/}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Branch $BRANCH is not release/MAJOR.MINOR.PATCH."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Tags created with the default token would not start the release workflows.
+      - name: Create the release token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: OpenMeshTAK
+          repositories: openmeshtak,openmeshtak-web,openmeshtak-sdk
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-statuses: read
+
+      - name: Check and merge the Web and SDK pull requests
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          contract() { # repository commit
+            gh api graphql -f repo="$1" -f file="$2:openapi/openapi.json" --jq .data.repository.object.oid -f query='
+              query($repo: String!, $file: String!) {
+                repository(owner: "OpenMeshTAK", name: $repo) { object(expression: $file) { oid } }
+              }'
+          }
+          core_contract="$(contract openmeshtak "$CORE_COMMIT")"
+
+          # Both must be ready before the first one is merged.
+          for repo in openmeshtak-web openmeshtak-sdk; do
+            pr="$(gh pr view "$BRANCH" --repo "OpenMeshTAK/$repo" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"')"
+            read -r state head <<< "$pr"
+            if [ "$(contract "$repo" "$head")" != "$core_contract" ]; then
+              echo "::error::$repo was prepared for a different API document. Prepare a new release."
+              exit 1
+            fi
+            if [ "$state" != MERGED ]; then
+              gh pr checks "$BRANCH" --repo "OpenMeshTAK/$repo" --watch --fail-fast
+            fi
+          done
+
+          for repo in openmeshtak-web openmeshtak-sdk; do
+            if [ "$(gh pr view "$BRANCH" --repo "OpenMeshTAK/$repo" --json state --jq .state)" != MERGED ]; then
+              gh pr merge "$BRANCH" --repo "OpenMeshTAK/$repo" --squash
+            fi
+          done
+
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: v${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tag() { # repository commit message
+            if gh api "repos/OpenMeshTAK/$1/git/ref/tags/$TAG" --silent 2>/dev/null; then
+              echo "$1 $TAG already exists."
+              return
+            fi
+            object="$(gh api "repos/OpenMeshTAK/$1/git/tags" -f tag="$TAG" -f object="$2" -f type=commit -f message="$3" --jq .sha)"
+            gh api "repos/OpenMeshTAK/$1/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" --silent
+          }
+          merged() { # repository
+            gh pr view "$BRANCH" --repo "OpenMeshTAK/$1" --json mergeCommit --jq .mergeCommit.oid
+          }
+          await_release() { # repository
+            run=""
+            for _ in {1..30}; do
+              run="$(gh run list --repo "OpenMeshTAK/$1" --workflow release.yml --branch "$TAG" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+              if [ -n "$run" ]; then break; fi
+              sleep 5
+            done
+            if [ -z "$run" ]; then
+              echo "::error::The release workflow of $1 did not start for $TAG."
+              exit 1
+            fi
+            gh run watch "$run" --repo "OpenMeshTAK/$1" --exit-status --interval 20
+          }
+
+          web_commit="$(merged openmeshtak-web)"
+          sdk_commit="$(merged openmeshtak-sdk)"
+
+          # The Core release builds the image from the Web tag, so Web comes first.
+          tag openmeshtak-web "$web_commit" "OpenMeshTak $VERSION"
+          tag openmeshtak "$CORE_COMMIT" "OpenMeshTak $VERSION"
+          await_release openmeshtak
+
+          # A version on npm cannot be replaced, so the SDK waits for a successful Core release.
+          tag openmeshtak-sdk "$sdk_commit" "OpenMeshTak SDK $VERSION"
+          await_release openmeshtak-sdk
+
+  docs:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+
+    steps:
+      - name: Check out the docs
+        uses: actions/checkout@v7
+        with:
+          repository: OpenMeshTAK/openmeshtak-docs
+          ref: main
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Wait for the SDK on npm
+        run: |
+          for _ in {1..40}; do
+            if [ "$(npm view "@openmeshtak/sdk@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::@openmeshtak/sdk $VERSION is not on npm."
+          exit 1
+
+      - name: Update and check the docs
+        run: |
+          pnpm core:sync "$VERSION"
+          pnpm add --save-dev --save-exact "@openmeshtak/sdk@$VERSION"
+          pnpm check
+          pnpm sdk:check
+
+      # A push with the default token would not deploy the site.
+      - name: Create the release token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: OpenMeshTAK
+          repositories: openmeshtak-docs
+          permission-contents: write
+
+      - name: Publish the docs
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The docs already match $VERSION."
+            exit 0
+          fi
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "docs: update for OpenMeshTak $VERSION"
+          git push origin HEAD:main

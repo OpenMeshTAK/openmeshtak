@@ -1,0 +1,155 @@
+name: Prepare release
+
+# Opens the release pull requests of Core, Web and the SDK with one shared version. Merging the Core
+# pull request starts publish-release.yml, which merges the other two and releases everything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part of the version to raise
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: file:./server/data/db/ci.sqlite
+
+    steps:
+      - name: Check out Core
+        uses: actions/checkout@v7
+        with:
+          path: openmeshtak
+          persist-credentials: false
+
+      - name: Check out Web
+        uses: actions/checkout@v7
+        with:
+          repository: OpenMeshTAK/openmeshtak-web
+          path: openmeshtak-web
+          persist-credentials: false
+
+      - name: Check out the SDK
+        uses: actions/checkout@v7
+        with:
+          repository: OpenMeshTAK/openmeshtak-sdk
+          path: openmeshtak-sdk
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+
+      - name: Install dependencies
+        run: |
+          for repo in openmeshtak openmeshtak-web openmeshtak-sdk; do
+            pnpm --dir "$repo" install --frozen-lockfile
+          done
+
+      - name: Raise the Core version
+        id: core
+        working-directory: openmeshtak
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          current="$(node -p "require('./package.json').version")"
+          version="$(npm version "$BUMP" --no-git-tag-version)"
+          version="${version#v}"
+          sed -i "s/\"version\": \"$current\"/\"version\": \"$version\"/" tsoa.json
+          pnpm generate
+          if [ "$(node -p "require('./openapi/openapi.json').info.version")" != "$version" ]; then
+            echo "::error::The generated API document does not carry version $version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # api:sync copies the API document from the Core checkout next to the repository.
+      - name: Update Web
+        working-directory: openmeshtak-web
+        env:
+          VERSION: ${{ steps.core.outputs.version }}
+        run: |
+          npm version "$VERSION" --no-git-tag-version
+          pnpm api:sync
+          pnpm api:generate
+
+      - name: Update the SDK
+        working-directory: openmeshtak-sdk
+        env:
+          VERSION: ${{ steps.core.outputs.version }}
+        run: |
+          IFS=. read -r major minor _ <<< "$VERSION"
+          pnpm version:set -- "$VERSION"
+          pnpm api:sync
+          npm pkg set "openmeshtak.apiVersionRange=>=$VERSION <$major.$((minor + 1)).0"
+          pnpm generate
+
+      # Created after all package scripts ran, so none of them can read it. Pull requests opened with
+      # the default token would not start CI.
+      - name: Create the release token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: OpenMeshTAK
+          repositories: openmeshtak,openmeshtak-web,openmeshtak-sdk
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open the pull requests
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ steps.core.outputs.version }}
+        run: |
+          gh auth setup-git
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="release/$VERSION"
+
+          # Core comes last, because its description links the other two.
+          links=""
+          for repo in openmeshtak-web openmeshtak-sdk openmeshtak; do
+            if [ "$repo" = openmeshtak ]; then
+              body="Merge only this pull request. It merges the pull requests below and releases Core, Web, the SDK and the docs as $VERSION.$links"
+            else
+              body="Part of OpenMeshTak $VERSION. The Core release merges this pull request."
+            fi
+            git -C "$repo" switch --quiet -c "$branch"
+            git -C "$repo" commit --quiet -am "chore(release): $VERSION"
+            # A second run for the same version refreshes the branch.
+            git -C "$repo" push --quiet --force origin "$branch"
+            url="$(gh pr list --repo "OpenMeshTAK/$repo" --head "$branch" --json url --jq '.[0].url // empty')"
+            if [ -z "$url" ]; then
+              url="$(gh pr create --repo "OpenMeshTAK/$repo" --base main --head "$branch" \
+                --title "chore(release): $VERSION" --body "$body")"
+            fi
+            links="$links"$'\n'"- $url"
+          done
+          echo "Release $VERSION:$links" >> "$GITHUB_STEP_SUMMARY"
