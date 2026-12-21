@@ -1,19 +1,17 @@
 name: Prepare release
 
-# Opens the release pull requests of Core, Web and the SDK with one shared version. Merging the Core
-# pull request starts publish-release.yml, which merges the other two and releases everything.
+# Keeps one release pull request open in Core, Web and the SDK while labelled changes wait for a
+# release. The labels release:patch, release:minor and release:major on merged Core and Web pull
+# requests decide the version; the highest one since the last release counts. Every push to Core main
+# refreshes the pull requests. Merging the Core release pull request starts publish-release.yml.
+#
+# A merge in Web does not start this workflow. Its label counts at the next Core push or manual run.
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
-    inputs:
-      bump:
-        description: Part of the version to raise
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
-        default: patch
 
 permissions:
   contents: read
@@ -27,12 +25,73 @@ defaults:
     shell: bash
 
 jobs:
-  prepare:
+  plan:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Check out Core
+        uses: actions/checkout@v7
+        with:
+          path: openmeshtak
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out Web
+        uses: actions/checkout@v7
+        with:
+          repository: OpenMeshTAK/openmeshtak-web
+          path: openmeshtak-web
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Choose the version from the labels
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(git -C openmeshtak describe --tags --abbrev=0 --match 'v[0-9]*')"
+          # A merged release is ahead of its tag until publish-release.yml creates the tag. A manual run
+          # then prepares the same version again, which repairs a release that failed before tagging.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "v$(node -p "require('./openmeshtak/package.json').version")" != "$tag" ]; then
+            echo "::notice::A release after $tag is being published."
+            exit 0
+          fi
+
+          labels=""
+          for repo in openmeshtak openmeshtak-web; do
+            git -C "$repo" rev-list "$tag..HEAD" > commits.txt
+            merged="$(gh pr list --repo "OpenMeshTAK/$repo" --state merged --base main --limit 100 --json labels,mergeCommit \
+              --jq '.[] | "\(.mergeCommit.oid) \([.labels[].name] | join(" "))"')"
+            labels+=" $(grep -F -f commits.txt <<< "$merged" || true) "
+          done
+
+          IFS=. read -r major minor patch <<< "${tag#v}"
+          case "$labels" in
+            *release:major*) version="$((major + 1)).0.0" ;;
+            *release:minor*) version="$major.$((minor + 1)).0" ;;
+            *release:patch*) version="$major.$minor.$((patch + 1))" ;;
+            *)
+              echo "::notice::No merged pull request since $tag has a release label."
+              exit 0
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    needs: plan
+    if: needs.plan.outputs.version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       DATABASE_URL: file:./server/data/db/ci.sqlite
+      VERSION: ${{ needs.plan.outputs.version }}
 
     steps:
       - name: Check out Core
@@ -72,40 +131,31 @@ jobs:
             pnpm --dir "$repo" install --frozen-lockfile
           done
 
-      - name: Raise the Core version
-        id: core
+      - name: Update Core
         working-directory: openmeshtak
-        env:
-          BUMP: ${{ inputs.bump }}
         run: |
           current="$(node -p "require('./package.json').version")"
-          version="$(npm version "$BUMP" --no-git-tag-version)"
-          version="${version#v}"
-          sed -i "s/\"version\": \"$current\"/\"version\": \"$version\"/" tsoa.json
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          sed -i "s/\"version\": \"$current\"/\"version\": \"$VERSION\"/" tsoa.json
           pnpm generate
-          if [ "$(node -p "require('./openapi/openapi.json').info.version")" != "$version" ]; then
-            echo "::error::The generated API document does not carry version $version."
+          if [ "$(node -p "require('./openapi/openapi.json').info.version")" != "$VERSION" ]; then
+            echo "::error::The generated API document does not carry version $VERSION."
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # api:sync copies the API document from the Core checkout next to the repository.
       - name: Update Web
         working-directory: openmeshtak-web
-        env:
-          VERSION: ${{ steps.core.outputs.version }}
         run: |
-          npm version "$VERSION" --no-git-tag-version
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
           pnpm api:sync
           pnpm api:generate
 
       - name: Update the SDK
         working-directory: openmeshtak-sdk
-        env:
-          VERSION: ${{ steps.core.outputs.version }}
         run: |
           IFS=. read -r major minor _ <<< "$VERSION"
-          pnpm version:set -- "$VERSION"
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
           pnpm api:sync
           npm pkg set "openmeshtak.apiVersionRange=>=$VERSION <$major.$((minor + 1)).0"
           pnpm generate
@@ -126,9 +176,13 @@ jobs:
       - name: Open the pull requests
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          VERSION: ${{ steps.core.outputs.version }}
         run: |
           gh auth setup-git
+          # The run of a newer push prepares the release from the current state.
+          if [ "$(git -C openmeshtak ls-remote origin refs/heads/main | cut -f1)" != "$(git -C openmeshtak rev-parse HEAD)" ]; then
+            echo "::notice::Core main moved on; the next run continues."
+            exit 0
+          fi
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           branch="release/$VERSION"
@@ -136,6 +190,14 @@ jobs:
           # Core comes last, because its description links the other two.
           links=""
           for repo in openmeshtak-web openmeshtak-sdk openmeshtak; do
+            # A higher label replaces the pull request of the lower version.
+            gh pr list --repo "OpenMeshTAK/$repo" --json number,headRefName \
+              --jq ".[] | select(.headRefName | test(\"^release/[0-9.]+$\") and . != \"$branch\") | .number" |
+              while read -r number; do
+                gh pr close "$number" --repo "OpenMeshTAK/$repo" --delete-branch
+              done
+            if git -C "$repo" diff --quiet; then continue; fi
+
             if [ "$repo" = openmeshtak ]; then
               body="Merge only this pull request. It merges the pull requests below and releases Core, Web, the SDK and the docs as $VERSION.$links"
             else
@@ -143,7 +205,7 @@ jobs:
             fi
             git -C "$repo" switch --quiet -c "$branch"
             git -C "$repo" commit --quiet -am "chore(release): $VERSION"
-            # A second run for the same version refreshes the branch.
+            # Later runs for the same version refresh the branch.
             git -C "$repo" push --quiet --force origin "$branch"
             url="$(gh pr list --repo "OpenMeshTAK/$repo" --head "$branch" --json url --jq '.[0].url // empty')"
             if [ -z "$url" ]; then
