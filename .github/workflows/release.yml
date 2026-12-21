@@ -384,9 +384,22 @@ jobs:
           cp openmeshtak-web/dist/THIRD_PARTY_NOTICES.txt "release/openmeshtak-web-THIRD_PARTY_NOTICES-$VERSION.txt"
           cp openmeshtak-web/dist/sbom.cdx.json "release/openmeshtak-web-sbom-$VERSION.cdx.json"
 
+      # GitHub generates release notes only for tokens that can write to the repository, and the
+      # default token cannot write to Web.
+      - name: Create the release notes token
+        id: notes
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: OpenMeshTAK
+          repositories: openmeshtak,openmeshtak-web
+          permission-contents: write
+
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES_TOKEN: ${{ steps.notes.outputs.token }}
           VERSION: ${{ needs.verify.outputs.version }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
@@ -397,7 +410,16 @@ jobs:
 
           Download \`docker-compose.yml\` (it defaults to this release) and \`preflight.sh\`, then follow
           the Docker deployment steps in the README.
+
           EOF
+          previous="$(gh release view --json tagName --jq .tagName)"
+          changes() { # repository heading
+            GH_TOKEN="$NOTES_TOKEN" gh api "repos/OpenMeshTAK/$1/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$previous" --jq .body |
+              sed "s/^## What's Changed/## $2/" >> release/notes.md
+          }
+          changes openmeshtak Core
+          changes openmeshtak-web Web
           gh release create "$GITHUB_REF_NAME" --title "OpenMeshTak $VERSION" --notes-file release/notes.md \
             --verify-tag $prerelease_flag \
             release/docker-compose.yml \
