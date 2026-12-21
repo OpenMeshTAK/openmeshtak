@@ -1,0 +1,41 @@
+# Release notes of one repository, grouped by the Conventional Commit type. The release workflow uses
+# this file for Core and Web and sets CHANGES_REPOSITORY, so that pull request numbers link to the
+# repository they belong to.
+[changelog]
+body = """
+{% for group, commits in commits | filter(attribute="merge_commit", value=false) | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+
+{% for commit in commits -%}
+- {{ commit.message | split(pat="\n") | first | trim | replace(from="(#", to="(" ~ get_env(name="CHANGES_REPOSITORY") ~ "#") }}
+{% endfor -%}
+{% endfor %}
+"""
+trim = true
+postprocessors = [
+  { pattern = '\n{3,}', replace = "\n\n" },
+]
+
+[git]
+conventional_commits = false
+filter_unconventional = false
+tag_pattern = "v[0-9].*"
+sort_commits = "oldest"
+# Package names such as @types/node must not mention a GitHub user.
+commit_preprocessors = [
+  { pattern = '(@[\w-]+/[\w.-]+)', replace = '`${1}`' },
+]
+commit_parsers = [
+  { message = '^chore\(release\)', skip = true },
+  { message = '^[a-z]+(\([^)]*\))?!:', group = "<!-- 00 -->Breaking changes" },
+  { message = '^feat', group = "<!-- 01 -->Features" },
+  { message = '^fix', group = "<!-- 02 -->Fixes" },
+  { message = '^perf', group = "<!-- 03 -->Performance" },
+  { message = '^refactor', group = "<!-- 04 -->Refactoring" },
+  { message = '^docs', group = "<!-- 05 -->Documentation" },
+  { message = '^[a-z]+\(deps(-dev)?\)', group = "<!-- 06 -->Dependencies" },
+  { message = '^build', group = "<!-- 07 -->Build" },
+  { message = '^ci', group = "<!-- 08 -->CI" },
+  { message = '^test', group = "<!-- 09 -->Tests" },
+  { message = '.*', group = "<!-- 10 -->Other changes" },
+]

@@ -333,12 +333,16 @@ jobs:
       contents: write
 
     steps:
+      # The release notes need the history since the previous tag of both repositories.
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Check out the Web app at the same tag
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           repository: ${{ env.WEB_REPOSITORY }}
           ref: ${{ github.ref_name }}
           token: ${{ secrets.WEB_REPOSITORY_TOKEN || github.token }}
@@ -384,42 +388,47 @@ jobs:
           cp openmeshtak-web/dist/THIRD_PARTY_NOTICES.txt "release/openmeshtak-web-THIRD_PARTY_NOTICES-$VERSION.txt"
           cp openmeshtak-web/dist/sbom.cdx.json "release/openmeshtak-web-sbom-$VERSION.cdx.json"
 
-      # GitHub generates release notes only for tokens that can write to the repository, and the
-      # default token cannot write to Web.
-      - name: Create the release notes token
-        id: notes
-        uses: actions/create-github-app-token@v3
+      - name: Collect the Core changes
+        uses: orhun/git-cliff-action@v4
         with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: OpenMeshTAK
-          repositories: openmeshtak,openmeshtak-web
-          permission-contents: write
+          config: cliff.toml
+          args: --current --strip all
+        env:
+          CHANGES_REPOSITORY: ${{ github.repository }}
+          OUTPUT: release/changes-core.md
+
+      - name: Collect the Web changes
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --repository openmeshtak-web --current --strip all
+        env:
+          CHANGES_REPOSITORY: ${{ env.WEB_REPOSITORY }}
+          OUTPUT: release/changes-web.md
 
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES_TOKEN: ${{ steps.notes.outputs.token }}
           VERSION: ${{ needs.verify.outputs.version }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           prerelease_flag=""
           if [ "$PRERELEASE" = "true" ]; then prerelease_flag="--prerelease"; fi
+          changes() { grep . "release/changes-$1.md" > /dev/null && cat "release/changes-$1.md" || echo "No changes."; }
           cat > release/notes.md <<EOF
           Image: \`$IMAGE:$VERSION\` (Core with the Web app)
 
           Download \`docker-compose.yml\` (it defaults to this release) and \`preflight.sh\`, then follow
           the Docker deployment steps in the README.
 
+          ## Core
+
+          $(changes core)
+
+          ## Web
+
+          $(changes web)
           EOF
-          previous="$(gh release view --json tagName --jq .tagName)"
-          changes() { # repository heading
-            GH_TOKEN="$NOTES_TOKEN" gh api "repos/OpenMeshTAK/$1/releases/generate-notes" \
-              -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$previous" --jq .body |
-              sed "s/^## What's Changed/## $2/" >> release/notes.md
-          }
-          changes openmeshtak Core
-          changes openmeshtak-web Web
           gh release create "$GITHUB_REF_NAME" --title "OpenMeshTak $VERSION" --notes-file release/notes.md \
             --verify-tag $prerelease_flag \
             release/docker-compose.yml \
