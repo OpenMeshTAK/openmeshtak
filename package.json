@@ -19,11 +19,12 @@
     ],
     "overrides": {
       "@prisma/config>effect": "3.22.6",
+      "axios": "1.22.0",
       "deepmerge-ts": "8.0.0",
       "engine.io-client>ws": "8.23.1",
       "glob": "14.0.8",
       "minimatch": "11.0.10",
-      "mysql2": "3.23.1",
+      "mysql2": "3.27.0",
       "ts-deepmerge": "8.0.0"
     },
     "auditConfig": {
