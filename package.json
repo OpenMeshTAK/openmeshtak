@@ -51,8 +51,8 @@
     "typecheck": "pnpm generate && tsc --noEmit"
   },
   "dependencies": {
-    "@better-auth/passkey": "1.7.30",
-    "@better-auth/prisma-adapter": "1.7.30",
+    "@better-auth/passkey": "1.7.31",
+    "@better-auth/prisma-adapter": "1.7.31",
     "@bufbuild/protobuf": "2.17.0",
     "@meshtastic/protobufs": "jsr:2.8.1",
     "@peculiar/x509": "2.2.0",
@@ -66,7 +66,7 @@
     "@turf/kinks": "7.5.1",
     "@turf/sector": "7.5.1",
     "acme-client": "5.4.0",
-    "better-auth": "1.7.30",
+    "better-auth": "1.7.31",
     "better-sqlite3": "13.2.0",
     "busboy": "1.6.0",
     "dotenv": "18.0.10",
@@ -96,12 +96,12 @@
     "@types/nodemailer": "8.0.2",
     "@types/supertest": "7.2.1",
     "@types/swagger-ui-express": "4.1.8",
-    "auth": "1.7.30",
+    "auth": "1.7.31",
     "eslint": "10.17.0",
     "socket.io-client": "4.8.4",
     "supertest": "7.3.2",
     "tsoa": "6.6.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0"
+    "typescript-eslint": "8.76.0"
   }
 }
